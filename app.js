@@ -1,28 +1,26 @@
 /* ============================================================
-   app.js — замер скорости интернета через сеть Cloudflare.
+   app.js — замер скорости интернета.
 
-   Схема замера:
+   Три режима:
+     «Россия»    — скачивание и отдача через Яндекс CDN, пинг до
+                   yastatic.net;
+     «Заграница» — скачивание и отдача через Cloudflare, пинг до
+                   speed.cloudflare.com;
+     «Оба»       — два прогона подряд, два результата и итог.
+
+   Схема одного замера:
      1. пинг/джиттер  — несколько коротких запросов подряд;
-     2. скачивание    — 8 параллельных потоков, каждый тянет один
-                        ответ (8 МиБ) и обрывается на дедлайне или на
-                        лимите трафика. Запросы не переоткрываются,
-                        поэтому нет пауз между ними;
-     3. отдача        — 6 потоков, каждый отправляет куски тела
-                        подряд, пока не выйдет время или лимит.
+     2. скачивание    — параллельные потоки, каждый тянет файл и
+                        обрывается на дедлайне или на лимите трафика;
+     3. отдача        — потоки шлют куски тела, пока не выйдет время
+                        или лимит.
 
-   Трафик одного прогона ограничен. Байт хватает примерно на 6 секунд,
-   но не больше 350 МиБ вниз и 80 МиБ вверх. На очень быстром канале
-   окно кончается раньше — по лимиту трафика.
-
-   Потоки разложены по четырём хостам Cloudflare (t0…t3): у каждого
-   своё соединение, иначе всё идёт по одному HTTP/2-соединению.
+   Трафик одного замера ограничен: байт хватает примерно на 6 секунд,
+   но не больше 350 МиБ вниз и 80 МиБ вверх.
 
    Методика — как у эталона (speedtest):
      • первые миллисекунды (разгон TLS и окна TCP) в расчёт не идут;
-       их длина зависит от пинга — на медленном канале окно TCP растёт
-       медленно, и фиксированной секунды мало;
-     • число потоков растёт с пингом: на 250 мс в пути много данных
-       (BDP), и малое число потоков канал не заполняет;
+     • число потоков растёт с пингом: на 250 мс в пути много данных;
      • если к концу окна скорость всё ещё растёт, окно один раз
        продлевается на 3 секунды;
      • скорость = все байты за устойчивое окно / время окна.
@@ -33,16 +31,17 @@
 (function () {
   'use strict';
 
-  var CFG = window.SPEED_ENDPOINTS.cloudflare;
-  var HISTORY_KEY = 'speed.history.v2';
-  var HISTORY_MAX = 5;
+  var EP = window.SPEED_ENDPOINTS;
+  var HISTORY_KEY = 'speed.history.v3';
+  var HISTORY_MAX = 6;
+  var MODE_KEY = 'speed.mode';
 
   var BUDGET = {
     latency: 2500,   // мс на все пинги
     download: 6500,  // мс на скачивание
     upload: 6000     // мс на отдачу
   };
-  // Лимит трафика на один прогон: скачивание и отдача останавливаются,
+  // Лимит трафика на один замер: скачивание и отдача останавливаются,
   // когда байты кончились, даже если время окна ещё не вышло.
   // Предел подстраивается под скорость: байт хватает на ~6 секунд,
   // но не больше потолка.
@@ -51,34 +50,25 @@
   var DOWN_BUDGET_MIN = 64 * 1024 * 1024;
   var UP_BUDGET_MIN = 24 * 1024 * 1024;
   var BUDGET_SECS = 6.5;      // на сколько секунд должно хватить байт
-  // Продление окна: канал на LTE разгоняется дольше фиксированного окна.
+
   var EXTEND_MS = 3000;      // сколько добавить, если скорость ещё растёт
   var EXTEND_AT = 0.7;       // проверка в этой доле окна после разгона
   var RISE_LIMIT = 1.12;     // рост больше 12% — окно продлеваем
   var RISE_WINDOW_MS = 2000; // за какое время смотрим рост
-  var REQ_TIMEOUT = 6000;      // один запрос пинга не дольше
-  // Скачивание: один запрос на поток, обрываем на дедлайне или на лимите.
-  // 8 МиБ: файл успевает прийти несколько раз за окно, а один обрыв
-  // связи стоит мало.
-  var DOWN_CHUNK = 8 * 1024 * 1024;
-  // Отдача: кусок тела, который отправляем, пока не выйдет время.
-  var UPLOAD_CHUNK = 2 * 1024 * 1024;
-  // Разгон соединения не считаем — иначе цифры занижены.
+  var REQ_TIMEOUT = 6000;    // один запрос пинга не дольше
+
   var WARMUP_MIN_MS = 1000;
   var WARMUP_RTT = 6;       // медленное соединение разгоняется за ~6 RTT
   var WARMUP_SHARE = 0.35;  // но не больше 35% окна
 
-  /** Сколько миллисекунд в начале окна не считать. На LTE с пингом
-      250 мс окно TCP растёт медленно, и 1 секунды мало: за неё
-      проходит всего 4 обмена, канал ещё не заполнен. */
+  /** Сколько миллисекунд в начале окна не считать. */
   function warmupMs(duration, ping) {
     var want = Math.max(WARMUP_MIN_MS, WARMUP_RTT * (ping || 0));
     return Math.min(want, duration * WARMUP_SHARE);
   }
 
-  /** Число потоков от пинга. На высоком пинге в сети «в пути»
-      больше данных (BDP), и прежнее число потоков канал не держит.
-      Поэтому потоков тем больше, чем выше пинг: как у speedtest. */
+  /** Число потоков от пинга. Чем больше пинг, тем больше данных
+      «в пути» (BDP), и тем больше нужно потоков. */
   function streamsFor(base, ping, max) {
     if (!ping || !isFinite(ping)) return base;
     return Math.min(max, Math.max(base, Math.ceil(ping / 28)));
@@ -98,7 +88,7 @@
     return rateOver(end.b - start.b, dt);
   }
 
-  /** Объём данных для строки под плитками: «1.2 ГБ», «380 МБ». */
+  /** Объём данных: «1.2 ГБ», «380 МБ». */
   function fmtBytes(bytes) {
     var mb = bytes / (1024 * 1024);
     if (mb >= 1024) return (mb / 1024).toFixed(mb >= 10240 ? 0 : 1) + ' ГБ';
@@ -119,10 +109,17 @@
     dialHint: document.getElementById('dialHint'),
     dialProgress: document.getElementById('dialProgress'),
     chart: document.getElementById('chart'),
+    tiles: document.getElementById('tilesSingle'),
     mPing: document.getElementById('mPing'),
     mJitter: document.getElementById('mJitter'),
     mDown: document.getElementById('mDown'),
     mUp: document.getElementById('mUp'),
+    modes: document.getElementById('modes'),
+    sides: document.getElementById('sides'),
+    ruVals: document.getElementById('ruVals'),
+    ruDetail: document.getElementById('ruDetail'),
+    abVals: document.getElementById('abVals'),
+    abDetail: document.getElementById('abDetail'),
     notice: document.getElementById('notice'),
     noticeText: document.getElementById('noticeText'),
     noticeBtn: document.getElementById('noticeBtn'),
@@ -136,9 +133,10 @@
   var ARC_LEN = 2 * Math.PI * 53; // r=53 в SVG
 
   var state = {
+    mode: 'ab',
     running: false,
     stopped: false,
-    result: null,
+    results: {},
     controller: null,
     progress: 0,
     chart: { samples: [], peak: 1, startT: 0 },
@@ -162,8 +160,7 @@
     return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
   }
 
-  /** Скорость как у speedtest: все байты за устойчивое окно, делить
-      на его время. Без «пиков» и без «провалов» отдельно. */
+  /** Все байты за устойчивое окно, делить на его время. */
   function rateOver(bytes, secs) {
     return (bytes * 8) / Math.max(secs, 0.05) / 1e6;
   }
@@ -219,11 +216,20 @@
     };
   }
 
+  /** Размер запроса под остаток лимита: берём самый большой из
+      разрешённых размеров, который влезает. */
+  function sizeFor(sizes, left) {
+    for (var i = 0; i < sizes.length; i++) {
+      if (sizes[i] <= left) return sizes[i];
+    }
+    return sizes[sizes.length - 1];
+  }
+
   /* --------------------- замер: пинг/джиттер --------------------- */
 
-  function measureLatency(signal) {
-    var urls = CFG.latency.urls;
-    var count = CFG.latency.sampleCount || 6;
+  function measureLatency(cfg, signal) {
+    var urls = cfg.latency.urls;
+    var count = cfg.latency.sampleCount || 6;
     var samples = [];
     var started = now();
 
@@ -237,7 +243,6 @@
       var guard = withTimeout(signal, REQ_TIMEOUT);
       return fetch(url, { cache: 'no-store', signal: guard.signal, mode: 'cors', credentials: 'omit' })
         .then(function (res) {
-          // Время до первого байта + корректное закрытие соединения.
           if (res.body && res.body.getReader) {
             var reader = res.body.getReader();
             return reader.read().then(function (chunk) {
@@ -259,14 +264,13 @@
         .finally(guard.cleanup);
     }
 
-    // Прогрев: первый запрос поднимает DNS/TLS, его время в статистику не идёт.
+    // Прогрев: первый запрос поднимает DNS/TLS, его время не в счёт.
     var chain = one(urls[0], false);
     for (var i = 0; i < count; i++) {
       chain = chain.then(function () {
         return one(urls[0]).then(function () { return sleep(25); });
       }).catch(function (err) {
         if (signal.aborted) throw err;
-        // один неудачный пинг не валит весь замер — пробуем дальше
         return sleep(60);
       });
     }
@@ -276,8 +280,6 @@
       if (!samples.length) throw new Error('ни один запрос не прошёл');
       var diffs = [];
       for (var k = 1; k < samples.length; k++) diffs.push(Math.abs(samples[k] - samples[k - 1]));
-      // джиттер — медианный разброс между соседними замерами:
-      // один выброс не портит цифру
       return { ping: median(samples), jitter: diffs.length ? median(diffs) : 0 };
     });
   }
@@ -285,20 +287,22 @@
   /* ---------------------- замер: скачивание ---------------------- */
 
   function measureDownload(opts) {
+    var cfg = opts.cfg;
     var signal = opts.signal;
     var duration = opts.durationMs || BUDGET.download;
     var budget = opts.budget || DOWN_BUDGET;
-    var streamCount = streamsFor(CFG.download.streams || 8, opts.ping, 8);
+    var streamCount = streamsFor(cfg.streams || 8, opts.ping, 8);
+    var sizes = cfg.sizes || [8 * 1024 * 1024];
     var started = now();
     var deadline = started + duration;
     var warmEnd = started + warmupMs(duration, opts.ping);
-    var total = 0;        // принято всего
-    var baseBytes = 0;    // принято к концу разгона
-    var baseAt = 0;       // время конца разгона (0 — разгон ещё идёт)
+    var total = 0;
+    var baseBytes = 0;
+    var baseAt = 0;
     var errors = [];
-    var limitHit = false; // сервер ответил 429 — больше не просим
-    var samples = [];     // точки «время — байты» за устойчивое окно
-    var extended = false; // окно уже продлевали (только один раз)
+    var limitHit = false;
+    var samples = [];
+    var extended = false;
 
     function rate() {
       if (!baseAt) return 0;
@@ -306,14 +310,11 @@
       return ((total - baseBytes) * 8) / secs / 1e6;
     }
 
-    // Раз в четверть секунды пишем точку «время — сколько прошло».
-    // По точкам видно, растёт ли скорость к концу окна.
     var ticker = setInterval(function () {
       if (signal.aborted || now() >= deadline) { clearInterval(ticker); return; }
       if (!baseAt && now() >= warmEnd) {
         baseAt = now();
         baseBytes = total;
-        // Сколько байт хватит на окно: от скорости на разгоне.
         var warmSecs = Math.max((baseAt - started) / 1000, 0.3);
         budget = Math.min(budget, Math.max(DOWN_BUDGET_MIN, (total / warmSecs) * BUDGET_SECS));
       }
@@ -324,10 +325,10 @@
           var recent = recentRate(samples, RISE_WINDOW_MS);
           if (recent > 0 && rate() > 0 && recent > rate() * RISE_LIMIT) {
             deadline += EXTEND_MS;
-            budget += DOWN_BUDGET_MIN; // окно длиннее — и байт больше
+            budget += DOWN_BUDGET_MIN;
             opts.onExtend && opts.onExtend();
           }
-          extended = true; // продлеваем не больше одного раза
+          extended = true;
         }
       }
       opts.onProgress && opts.onProgress({
@@ -339,18 +340,15 @@
 
     function stopTicker() { clearInterval(ticker); }
 
-    // Каждый поток идёт на свой хост: у hosts разные соединения,
-    // поэтому канал занят полнее и цифры ближе к speedtest.
     function worker(index) {
-      var source = CFG.download.sources[index % CFG.download.sources.length];
+      var source = cfg.sources[index % cfg.sources.length];
       return (function loop() {
         if (signal.aborted || now() >= deadline || limitHit) return Promise.resolve();
         if (errors.length >= 6 && total === 0) return Promise.resolve();
 
-        // Не просим больше, чем осталось до лимита трафика прогона.
         var left = budget - total;
-        if (left < 256 * 1024) return Promise.resolve();
-        var want = Math.min(DOWN_CHUNK, left);
+        if (left < 64 * 1024) return Promise.resolve();
+        var want = sizeFor(sizes, Math.min(sizes[0], left));
 
         var url = cacheBust(source.url(want));
         var guard = withTimeout(signal, duration + 15000);
@@ -385,7 +383,6 @@
             return sleep(80);
           })
           .then(function () {
-            // Файл отдан целиком раньше дедлайна — просим следующий.
             if (!limitHit && now() < deadline && total < budget && !signal.aborted && errors.length < 6) return loop();
             return undefined;
           })
@@ -402,12 +399,10 @@
       stopTicker();
       if (signal.aborted) throw aborted();
       if (!baseAt) { baseAt = warmEnd; baseBytes = 0; }
-      // Если лимит кончился быстрее разгона, считаем весь прогон: на
-      // быстром канале иначе окно пустое и цифра бессмысленна.
+      // Если лимит кончился быстрее разгона, считаем весь прогон.
       var shortRun = (now() - baseAt) < 1000;
       var fromAt = shortRun ? started : baseAt;
       var fromBytes = shortRun ? 0 : baseBytes;
-      // Окно могло кончиться раньше дедлайна — из-за лимита трафика.
       var endAt = Math.min(now(), deadline);
       var secs = (endAt - fromAt) / 1000;
       var counted = total - fromBytes;
@@ -417,7 +412,6 @@
       return {
         mbit: rateOver(counted, secs),
         bytes: counted,
-        spent: total,
         secs: secs,
         streams: streamCount,
         extended: extended
@@ -435,7 +429,6 @@
     if (!payloadCache) {
       var buf = new Uint8Array(256 * 1024);
       if (window.crypto && window.crypto.getRandomValues) {
-        // блоками, чтобы не упереться в лимит getRandomValues
         for (var o = 0; o < buf.length; o += 65536) {
           window.crypto.getRandomValues(buf.subarray(o, Math.min(o + 65536, buf.length)));
         }
@@ -479,7 +472,6 @@
       }
 
       xhr.open('POST', url, true);
-      // Дедлайн теста обрывает отправку сам, свой таймаут XHR — только страховка.
       xhr.timeout = 60000;
       // text/plain входит в safelisted-типы: без preflight-запроса.
       xhr.setRequestHeader('Content-Type', 'text/plain');
@@ -487,7 +479,6 @@
       xhr.upload.onprogress = function (e) {
         var delta = e.loaded - sent;
         if (delta > 0) { sent = e.loaded; onBytes(delta); }
-        // Лимит трафика прогона: досылать нечего — обрываем отправку.
         if (stopWhen && stopWhen()) onAbort();
       };
       xhr.onload = function () {
@@ -509,8 +500,6 @@
         if (signal.aborted) { finish(null); return; }
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      // Жёсткий дедлайн: обрываем отправку, чтобы тест не тянулся
-      // дольше отведённого времени. Уже отправленные байты учитываются.
       if (deadlineTs) {
         hardTimer = setTimeout(onAbort, Math.max(0, deadlineTs - now()));
       }
@@ -523,10 +512,11 @@
   }
 
   function measureUpload(opts) {
+    var cfg = opts.cfg;
     var signal = opts.signal;
     var duration = opts.durationMs || BUDGET.upload;
     var budget = opts.budget || UP_BUDGET;
-    var streamCount = streamsFor(CFG.upload.streams || 6, opts.ping, 6);
+    var streamCount = streamsFor(cfg.streams || 6, opts.ping, 6);
     var started = now();
     var deadline = started + duration;
     var warmEnd = started + warmupMs(duration, opts.ping);
@@ -537,7 +527,7 @@
     var limitHit = false;
     var samples = [];
     var extended = false;
-    var blob = makeBlob(UPLOAD_CHUNK);
+    var blob = makeBlob(cfg.chunk || 2 * 1024 * 1024);
 
     function rate() {
       if (!baseAt) return 0;
@@ -545,14 +535,11 @@
       return ((total - baseBytes) * 8) / secs / 1e6;
     }
 
-    // Раз в четверть секунды пишем точку «время — сколько прошло».
-    // По точкам видно, растёт ли скорость к концу окна.
     var ticker = setInterval(function () {
       if (signal.aborted || now() >= deadline) { clearInterval(ticker); return; }
       if (!baseAt && now() >= warmEnd) {
         baseAt = now();
         baseBytes = total;
-        // Сколько байт хватит на окно: от скорости на разгоне.
         var warmSecs = Math.max((baseAt - started) / 1000, 0.3);
         budget = Math.min(budget, Math.max(UP_BUDGET_MIN, (total / warmSecs) * BUDGET_SECS));
       }
@@ -563,10 +550,10 @@
           var recent = recentRate(samples, RISE_WINDOW_MS);
           if (recent > 0 && rate() > 0 && recent > rate() * RISE_LIMIT) {
             deadline += EXTEND_MS;
-            budget += UP_BUDGET_MIN; // окно длиннее — и байт больше
+            budget += UP_BUDGET_MIN;
             opts.onExtend && opts.onExtend();
           }
-          extended = true; // продлеваем не больше одного раза
+          extended = true;
         }
       }
       opts.onProgress && opts.onProgress({
@@ -578,9 +565,8 @@
 
     function stopTicker() { clearInterval(ticker); }
 
-    // 6 потоков раскладываются по четырём хостам Cloudflare.
     function worker(index) {
-      var source = CFG.upload.sources[index % CFG.upload.sources.length];
+      var source = cfg.sources[index % cfg.sources.length];
       var url = source.url();
       return (function loop() {
         if (signal.aborted || now() >= deadline || limitHit || total >= budget) return Promise.resolve();
@@ -611,12 +597,9 @@
       stopTicker();
       if (signal.aborted) throw aborted();
       if (!baseAt) { baseAt = warmEnd; baseBytes = 0; }
-      // Если лимит кончился быстрее разгона, считаем весь прогон: на
-      // быстром канале иначе окно пустое и цифра бессмысленна.
       var shortRun = (now() - baseAt) < 1000;
       var fromAt = shortRun ? started : baseAt;
       var fromBytes = shortRun ? 0 : baseBytes;
-      // Окно могло кончиться раньше дедлайна — из-за лимита трафика.
       var endAt = Math.min(now(), deadline);
       var secs = (endAt - fromAt) / 1000;
       var counted = total - fromBytes;
@@ -626,7 +609,6 @@
       return {
         mbit: rateOver(counted, secs),
         bytes: counted,
-        spent: total,
         secs: secs,
         streams: streamCount,
         extended: extended
@@ -677,7 +659,6 @@
     var padY = 6;
     var usable = h - padY * 2;
 
-    // сетка
     ctx.strokeStyle = 'rgba(255,255,255,0.06)';
     ctx.lineWidth = 1;
     for (var g = 1; g <= 2; g++) {
@@ -732,7 +713,6 @@
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // точка на конце
     if (samples.length > 1) {
       var lx = ((samples[samples.length - 1].t - start) / span) * w;
       var ly = h - padY - (samples[samples.length - 1].v / peak) * usable;
@@ -761,26 +741,6 @@
     el.bigLabel.textContent = label;
   }
 
-  function updateMetrics() {
-    var r = state.result;
-    el.mPing.textContent = r && r.ping != null ? fmtMs(r.ping) : (r && r.pingError ? 'н/д' : '—');
-    el.mJitter.textContent = r && r.jitter != null ? fmtMs(r.jitter) : (r && r.pingError ? 'н/д' : '—');
-    el.mDown.textContent = r && r.down != null ? fmtSpeed(r.down) : (r && r.downError ? 'н/д' : '—');
-    el.mUp.textContent = r && r.up != null ? fmtSpeed(r.up) : (r && r.upError ? 'н/д' : '—');
-    el.mPing.title = (r && r.pingError) ? r.pingError : '';
-    el.mJitter.title = (r && r.pingError) ? r.pingError : '';
-    el.mDown.title = (r && r.downError) ? r.downError : '';
-    el.mUp.title = (r && r.upError) ? r.upError : '';
-  }
-
-  function resetMetrics() {
-    state.result = null;
-    el.mPing.textContent = '—'; el.mJitter.textContent = '—';
-    el.mDown.textContent = '—'; el.mUp.textContent = '—';
-    ['mPing', 'mJitter', 'mDown', 'mUp'].forEach(function (k) { el[k].title = ''; });
-  }
-
-  /** Что видно под плитками: сколько данных прошло и за сколько секунд. */
   function setDetail(text) {
     if (el.detail) el.detail.textContent = text || '';
   }
@@ -792,17 +752,80 @@
 
   function hideNotice() { el.notice.hidden = true; }
 
+  /** Значения одной стороны: «↓ 88 · ↑ 7 · пинг 45 мс». */
+  function sideVals(r) {
+    if (!r) return '—';
+    var parts = [];
+    parts.push('↓ ' + (r.down != null ? fmtSpeed(r.down) : 'н/д'));
+    parts.push('↑ ' + (r.up != null ? fmtSpeed(r.up) : 'н/д'));
+    if (r.ping != null) parts.push('пинг ' + fmtMs(r.ping) + ' мс');
+    return parts.join(' · ');
+  }
+
+  /** Строка мегабайт одной стороны. */
+  function sideDetail(r) {
+    if (!r) return '';
+    var out = [];
+    if (r.downBytes != null) out.push('↓ ' + fmtBytes(r.downBytes) + ' за ' + r.downSecs.toFixed(1) + ' с');
+    if (r.upBytes != null) out.push('↑ ' + fmtBytes(r.upBytes) + ' за ' + r.upSecs.toFixed(1) + ' с');
+    return out.join(' · ');
+  }
+
+  function updateTiles(r) {
+    el.mPing.textContent = r && r.ping != null ? fmtMs(r.ping) : (r && r.pingError ? 'н/д' : '—');
+    el.mJitter.textContent = r && r.jitter != null ? fmtMs(r.jitter) : (r && r.pingError ? 'н/д' : '—');
+    el.mDown.textContent = r && r.down != null ? fmtSpeed(r.down) : (r && r.downError ? 'н/д' : '—');
+    el.mUp.textContent = r && r.up != null ? fmtSpeed(r.up) : (r && r.upError ? 'н/д' : '—');
+    el.mPing.title = (r && r.pingError) ? r.pingError : '';
+    el.mJitter.title = (r && r.pingError) ? r.pingError : '';
+    el.mDown.title = (r && r.downError) ? r.downError : '';
+    el.mUp.title = (r && r.upError) ? r.upError : '';
+  }
+
+  function resetTiles() {
+    updateTiles(null);
+  }
+
+  function updateSides() {
+    var ru = state.results.ru;
+    var ab = state.results.ab;
+    el.ruVals.textContent = sideVals(ru);
+    el.abVals.textContent = sideVals(ab);
+    el.ruDetail.textContent = sideDetail(ru);
+    el.abDetail.textContent = sideDetail(ab);
+  }
+
+  function setMode(mode, save) {
+    state.mode = mode;
+    var btns = el.modes ? el.modes.querySelectorAll('.modes__btn') : [];
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-on', btns[i].getAttribute('data-mode') === mode);
+    }
+    var both = mode === 'both';
+    if (el.tiles) el.tiles.hidden = both;
+    if (el.sides) el.sides.hidden = !both;
+    if (save) {
+      try { localStorage.setItem(MODE_KEY, mode); } catch (e) { /* ignore */ }
+    }
+  }
+
   /* ------------------ узел, к которому идёт замер ------------------ */
 
-  /** Cloudflare сам сообщает, какой узел принял запрос. Замер идёт
-      к той же сети, поэтому это тот же узел. */
+  /** Cloudflare сам сообщает, какой узел принял запрос. */
   function loadEdge() {
     if (!el.edge) return;
+    if (state.mode === 'ru') {
+      el.edge.textContent = 'Узел: Яндекс CDN · ближайший узел сети';
+      return;
+    }
+    if (state.mode === 'both') {
+      el.edge.textContent = 'Узлы: Яндекс CDN · Cloudflare';
+      return;
+    }
     fetch('https://speed.cloudflare.com/meta', { cache: 'no-store', credentials: 'omit' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (info) {
         if (!info) { el.edge.textContent = 'Узел: Cloudflare'; return; }
-        // Поля могут прийти как строка, а могут и не прийти вовсе.
         var colo = typeof info.colo === 'string' ? info.colo : '';
         var city = typeof info.city === 'string' ? info.city : '';
         var country = typeof info.country === 'string' ? info.country : '';
@@ -816,43 +839,30 @@
 
   function setRunningUi(running) {
     el.dial.classList.toggle('is-running', running);
-    el.dialLabel.textContent = running ? 'Стоп' : (state.result ? 'Ещё раз' : 'Старт');
+    el.dialLabel.textContent = running ? 'Стоп' : (Object.keys(state.results).length ? 'Ещё раз' : 'Старт');
     if (!running && state.progress > 0.999) setProgress(0);
   }
 
   /* ------------------------- прогон теста ------------------------ */
 
-  function runTest() {
-    if (state.running) { stopTest(); return; }
+  /** Один замер одного направления. base и span — место в прогрессе. */
+  function measureSide(key, signal, base, span) {
+    var cfg = EP[key];
+    var result = { net: key };
+    state.results[key] = result;
+    if (state.mode !== 'both') updateTiles(result);
+    updateSides();
 
-    state.running = true;
-    state.stopped = false;
-    state.result = null;
-    state.controller = new AbortController();
-    var signal = state.controller.signal;
-
-    hideNotice();
-    loadEdge();
-    resetMetrics();
-    resetChart();
-    setProgress(0);
-    setRunningUi(true);
-    setStatus('Замер…');
-    setBig('—', 'мс', 'Пинг');
-
-    var result = { ping: null, jitter: null, down: null, up: null };
-    var failures = [];
-    var detailDown = '';
-    setDetail('');
+    setStatus(cfg.title + ' · пинг');
+    setBig('—', 'мс', cfg.title + ' · Пинг');
 
     function phase(frac, name) {
-      setProgress(frac);
-      setStatus(name);
+      setProgress(base + span * frac);
+      setStatus(cfg.title + ' · ' + name);
     }
 
-    measureLatency(signal).catch(function (err) {
+    return measureLatency(cfg.latency, signal).catch(function (err) {
       if (signal.aborted) throw err;
-      // пинг не получился — не повод отменять скачивание и отдачу
       result.pingError = describeError(err);
       return null;
     }).then(function (lat) {
@@ -860,94 +870,146 @@
       if (lat) {
         result.ping = lat.ping;
         result.jitter = lat.jitter;
-        state.result = result;
-        updateMetrics();
-        setBig(fmtMs(lat.ping), 'мс', 'Пинг');
-      } else {
-        state.result = result;
-        updateMetrics();
+        setBig(fmtMs(lat.ping), 'мс', cfg.title + ' · Пинг');
       }
+      if (state.mode !== 'both') updateTiles(result);
+      updateSides();
 
       phase(0.14, 'Скачивание');
-      setBig('0.0', 'Мбит/с', 'Скачивание');
+      setBig('0.0', 'Мбит/с', cfg.title + ' · Скачивание');
+      resetChart();
 
       return measureDownload({
+        cfg: cfg.download,
         signal: signal,
         ping: result.ping,
         durationMs: BUDGET.download,
-        onExtend: function () { setStatus('Скачивание · окно больше'); },
+        onExtend: function () { setStatus(cfg.title + ' · скачивание, окно больше'); },
         onProgress: function (p) {
           phase(0.14 + p.fraction * 0.48, 'Скачивание');
-          setBig(fmtSpeed(p.mbit), 'Мбит/с', 'Скачивание');
-          setDetail(p.streams + ' потоков · ' + Math.round(p.fraction * 10) / 10);
+          setBig(fmtSpeed(p.mbit), 'Мбит/с', cfg.title + ' · Скачивание');
+          if (state.mode === 'both') setDetail(cfg.title + ': ' + p.streams + ' потоков');
+          else setDetail(p.streams + ' потоков · ' + Math.round(p.fraction * 10) / 10);
           pushChart(p.mbit);
         }
       }).then(function (dl) {
         result.down = dl.mbit;
+        result.downBytes = dl.bytes;
+        result.downSecs = dl.secs;
         pushChart(dl.mbit);
-        detailDown = '↓ ' + fmtBytes(dl.bytes) + ' за ' + dl.secs.toFixed(1) + ' с';
-        setDetail(detailDown + ' · ' + dl.streams + ' потоков');
       }).catch(function (err) {
         if (signal.aborted) throw err;
         result.downError = describeError(err);
       });
     }).then(function () {
-      state.result = result;
-      updateMetrics();
       if (signal.aborted) throw aborted();
+      if (state.mode !== 'both') updateTiles(result);
+      updateSides();
 
-      phase(0.62, 'Отдача');
-      setBig('0.0', 'Мбит/с', 'Отдача');
+      phase(0.64, 'Отдача');
+      setBig('0.0', 'Мбит/с', cfg.title + ' · Отдача');
       resetChart();
 
       return measureUpload({
+        cfg: cfg.upload,
         signal: signal,
         ping: result.ping,
         durationMs: BUDGET.upload,
-        onExtend: function () { setStatus('Отдача · окно больше'); },
+        onExtend: function () { setStatus(cfg.title + ' · отдача, окно больше'); },
         onProgress: function (p) {
-          phase(0.62 + p.fraction * 0.38, 'Отдача');
-          setBig(fmtSpeed(p.mbit), 'Мбит/с', 'Отдача');
-          setDetail(detailDown + ' · ' + p.streams + ' потоков');
+          phase(0.64 + p.fraction * 0.36, 'Отдача');
+          setBig(fmtSpeed(p.mbit), 'Мбит/с', cfg.title + ' · Отдача');
           pushChart(p.mbit);
         }
       }).then(function (ul) {
         result.up = ul.mbit;
+        result.upBytes = ul.bytes;
+        result.upSecs = ul.secs;
         pushChart(ul.mbit);
-        setDetail(detailDown + ' · ↑ ' + fmtBytes(ul.bytes) + ' за ' + ul.secs.toFixed(1) + ' с');
       }).catch(function (err) {
         if (signal.aborted) throw err;
         result.upError = describeError(err);
       });
     }).then(function () {
       if (signal.aborted) throw aborted();
+      if (state.mode !== 'both') updateTiles(result);
+      updateSides();
+      saveHistory(result);
+      renderHistory();
+      return result;
+    });
+  }
 
-      state.result = result;
-      updateMetrics();
-      setProgress(1);
+  function runTest() {
+    if (state.running) { stopTest(); return; }
+
+    state.running = true;
+    state.stopped = false;
+    state.results = {};
+    state.controller = new AbortController();
+    var signal = state.controller.signal;
+
+    hideNotice();
+    loadEdge();
+    resetTiles();
+    resetChart();
+    setProgress(0);
+    setRunningUi(true);
+    setStatus('Замер…');
+    setBig('—', 'мс', 'Пинг');
+    setDetail('');
+    updateSides();
+
+    var sides = state.mode === 'both' ? ['ru', 'ab'] : [state.mode];
+    var failures = [];
+
+    var chain = Promise.resolve();
+    sides.forEach(function (key, index) {
+      chain = chain.then(function () {
+        if (signal.aborted) throw aborted();
+        return measureSide(key, signal, index / sides.length, 1 / sides.length);
+      });
+    });
+
+    chain.then(function () {
+      if (signal.aborted) throw aborted();
+
       state.running = false;
       setRunningUi(false);
+      setProgress(1);
 
-      if (result.pingError) failures.push('Пинг: ' + result.pingError);
-      if (result.downError) failures.push('Скачивание: ' + result.downError);
-      if (result.upError) failures.push('Отдача: ' + result.upError);
+      sides.forEach(function (key) {
+        var r = state.results[key] || {};
+        if (r.pingError) failures.push(EP[key].title + ' пинг: ' + r.pingError);
+        if (r.downError) failures.push(EP[key].title + ' скачивание: ' + r.downError);
+        if (r.upError) failures.push(EP[key].title + ' отдача: ' + r.upError);
+      });
 
-      // Записываем в историю, если есть хотя бы одно измерение.
-      if (result.ping != null || result.down != null || result.up != null) {
-        saveHistory(result);
-        renderHistory();
-      }
-
-      if (failures.length) {
-        setStatus('Частично');
-        showNotice(failures.join(' · ') + '. Нажмите «Повторить».');
+      if (state.mode === 'both') {
+        var ru = state.results.ru || {};
+        var ab = state.results.ab || {};
+        var totalDown = (ru.downBytes || 0) + (ab.downBytes || 0);
+        var totalUp = (ru.upBytes || 0) + (ab.upBytes || 0);
+        var faster = '';
+        if (ru.down != null && ab.down != null) {
+          faster = ru.down >= ab.down ? 'Быстрее Россия' : 'Быстрее Заграница';
+        }
+        setDetail([faster, 'всего ↓ ' + fmtBytes(totalDown) + ' · ↑ ' + fmtBytes(totalUp)]
+          .filter(Boolean).join(' · '));
+        setBig(fmtSpeed(ab.down != null ? ab.down : ru.down), 'Мбит/с', 'Заграница · Скачивание');
+        if (ru.down != null && (ab.down == null || ru.down > ab.down)) {
+          setBig(fmtSpeed(ru.down), 'Мбит/с', 'Россия · Скачивание');
+        }
       } else {
-        setStatus('Готово');
+        var last = state.results[sides[0]] || {};
+        if (last.down != null) setBig(fmtSpeed(last.down), 'Мбит/с', 'Скачивание');
+        else if (last.ping != null) setBig(fmtMs(last.ping), 'мс', 'Пинг');
+        else setBig('н/д', '', 'Нет данных');
+        setDetail(sideDetail(last));
       }
 
-      if (result.down != null) setBig(fmtSpeed(result.down), 'Мбит/с', 'Скачивание');
-      else if (result.ping != null) setBig(fmtMs(result.ping), 'мс', 'Пинг');
-      else setBig('н/д', '', 'Нет данных');
+      setStatus(failures.length ? 'Частично' : 'Готово');
+      if (failures.length) showNotice(failures.join(' · ') + '. Нажмите «Повторить».');
 
       el.dialLabel.textContent = 'Ещё раз';
       window.setTimeout(function () { if (!state.running) setProgress(0); }, 900);
@@ -955,8 +1017,6 @@
       state.running = false;
       setRunningUi(false);
       setProgress(0);
-      state.result = result;
-      updateMetrics();
       el.dialLabel.textContent = 'Ещё раз';
       if ((signal && signal.aborted) || state.stopped) {
         setStatus('Остановлено');
@@ -994,6 +1054,7 @@
     try {
       var entry = {
         t: Date.now(),
+        net: r.net,
         ping: r.ping != null ? Math.round(r.ping * 10) / 10 : null,
         jitter: r.jitter != null ? Math.round(r.jitter * 10) / 10 : null,
         down: r.down != null ? Math.round(r.down * 100) / 100 : null,
@@ -1004,7 +1065,7 @@
       list.unshift(entry);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX)));
     } catch (e) {
-      // localStorage может быть недоступен (приватный режим) — не критично
+      // localStorage может быть недоступен (приватный режим)
     }
   }
 
@@ -1027,7 +1088,9 @@
 
       var vals = document.createElement('span');
       vals.className = 'history__vals';
+      var tag = entry.net === 'ru' ? 'РФ' : entry.net === 'ab' ? 'Мир' : '';
       vals.innerHTML =
+        (tag ? '<i>' + tag + '</i> ' : '') +
         '↓ <b>' + (entry.down != null ? fmtSpeed(entry.down) : 'н/д') + '</b>' +
         ' ↑ <b>' + (entry.up != null ? fmtSpeed(entry.up) : 'н/д') + '</b>' +
         (entry.ping != null ? ' · пинг <b>' + fmtMs(entry.ping) + '</b> мс' : '') +
@@ -1055,6 +1118,23 @@
     renderHistory();
   });
 
+  if (el.modes) {
+    el.modes.addEventListener('click', function (e) {
+      var btn = e.target.closest('.modes__btn');
+      if (!btn || state.running) return;
+      var mode = btn.getAttribute('data-mode');
+      if (!mode || mode === state.mode) return;
+      state.results = {};
+      resetTiles();
+      updateSides();
+      setMode(mode, true);
+      loadEdge();
+      setDetail('');
+      setBig('—', 'Мбит/с', 'Нажмите «Старт»');
+      setStatus('Готов');
+    });
+  }
+
   window.addEventListener('resize', function () {
     setupCanvas();
   });
@@ -1071,10 +1151,16 @@
 
   /* ---------------------------- старт ---------------------------- */
 
+  var savedMode = 'ab';
+  try { savedMode = localStorage.getItem(MODE_KEY) || 'ab'; } catch (e) { /* ignore */ }
+  if (savedMode !== 'ru' && savedMode !== 'ab' && savedMode !== 'both') savedMode = 'ab';
+
   setupCanvas();
+  setMode(savedMode, false);
   loadEdge();
   renderHistory();
-  resetMetrics();
+  resetTiles();
+  updateSides();
   setBig('—', 'Мбит/с', 'Нажмите «Старт»');
   setProgress(0);
 })();
