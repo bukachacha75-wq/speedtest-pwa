@@ -2,9 +2,9 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Скорость — замер через Cloudflare</title>
+<title>Скорость — замер через Cloudflare и Яндекс</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
-<meta name="description" content="Замер скорости интернета в браузере: пинг, джиттер, скачивание и отдача через сеть Cloudflare.">
+<meta name="description" content="Замер скорости интернета в браузере: пинг, джиттер, скачивание и отдача раздельно для России и заграницы.">
 <meta name="theme-color" content="#080b10" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="dark light">
@@ -28,6 +28,12 @@
     <span class="topbar__status" id="statusText">Готов</span>
   </header>
 
+  <div class="modes" id="modes" role="group" aria-label="Направление замера">
+    <button class="modes__btn" type="button" data-mode="ru">Россия</button>
+    <button class="modes__btn is-on" type="button" data-mode="ab">Заграница</button>
+    <button class="modes__btn" type="button" data-mode="both">Оба</button>
+  </div>
+
   <main class="stage" id="stage">
     <div class="readout">
       <div class="readout__row">
@@ -44,7 +50,7 @@
           <circle class="dial__progress" id="dialProgress" cx="60" cy="60" r="53"></circle>
         </svg>
         <span class="dial__label" id="dialLabel">Старт</span>
-        <span class="dial__hint" id="dialHint">Cloudflare</span>
+        <span class="dial__hint" id="dialHint">Россия · Заграница</span>
       </button>
     </div>
 
@@ -52,12 +58,26 @@
       <canvas id="chart" aria-label="График скорости во времени" role="img"></canvas>
     </div>
 
-    <!-- Показатели -->
+    <!-- Показатели одного направления -->
     <div class="tiles" id="tilesSingle">
       <div class="tile"><span class="tile__label">Пинг</span><span class="tile__value" id="mPing">—</span><span class="tile__unit">мс</span></div>
       <div class="tile"><span class="tile__label">Джиттер</span><span class="tile__value" id="mJitter">—</span><span class="tile__unit">мс</span></div>
       <div class="tile"><span class="tile__label">Скачивание</span><span class="tile__value" id="mDown">—</span><span class="tile__unit">Мбит/с</span></div>
       <div class="tile"><span class="tile__label">Отдача</span><span class="tile__value" id="mUp">—</span><span class="tile__unit">Мбит/с</span></div>
+    </div>
+
+    <!-- Два результата для режима «Оба» -->
+    <div class="sides" id="sides" hidden>
+      <div class="side">
+        <span class="side__name">Россия</span>
+        <span class="side__vals" id="ruVals">—</span>
+        <span class="side__detail" id="ruDetail"></span>
+      </div>
+      <div class="side">
+        <span class="side__name">Заграница</span>
+        <span class="side__vals" id="abVals">—</span>
+        <span class="side__detail" id="abDetail"></span>
+      </div>
     </div>
 
     <p class="edge" id="edge">Узел: Cloudflare</p>

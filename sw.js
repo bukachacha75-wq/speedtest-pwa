@@ -4,7 +4,7 @@
    иначе цифры скорости были бы из кеша.
    ============================================================ */
 
-var CACHE = 'speed-shell-v16';
+var CACHE = 'speed-shell-v17';
 var ASSETS = [
   './',
   './index.html',
@@ -46,7 +46,6 @@ self.addEventListener('fetch', function (event) {
   var url;
   try { url = new URL(req.url); } catch (e) { return; }
   if (url.origin !== self.location.origin) return; // замеры — всегда сеть
-  if (url.pathname.indexOf('/api/') === 0) return; // узел — всегда свежий
 
   if (req.mode === 'navigate') {
     event.respondWith(
