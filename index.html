@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Скорость — замер через Cloudflare</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="description" content="Замер скорости интернета в браузере: пинг, джиттер, скачивание и отдача через сеть Cloudflare.">
+<meta name="theme-color" content="#080b10" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Скорость">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__dot" aria-hidden="true"></span>
+      <span class="brand__name">Скорость</span>
+    </div>
+    <span class="topbar__status" id="statusText">Готов</span>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="readout">
+      <div class="readout__row">
+        <span class="readout__value" id="bigValue">—</span>
+        <span class="readout__unit" id="bigUnit">Мбит/с</span>
+      </div>
+      <div class="readout__label" id="bigLabel">Нажмите «Старт»</div>
+    </div>
+
+    <div class="dial-wrap">
+      <button class="dial" id="dial" type="button" aria-label="Старт">
+        <svg class="dial__ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="dial__track" cx="60" cy="60" r="53"></circle>
+          <circle class="dial__progress" id="dialProgress" cx="60" cy="60" r="53"></circle>
+        </svg>
+        <span class="dial__label" id="dialLabel">Старт</span>
+        <span class="dial__hint" id="dialHint">Cloudflare</span>
+      </button>
+    </div>
+
+    <div class="chart-wrap">
+      <canvas id="chart" aria-label="График скорости во времени" role="img"></canvas>
+    </div>
+
+    <!-- Показатели -->
+    <div class="tiles" id="tilesSingle">
+      <div class="tile"><span class="tile__label">Пинг</span><span class="tile__value" id="mPing">—</span><span class="tile__unit">мс</span></div>
+      <div class="tile"><span class="tile__label">Джиттер</span><span class="tile__value" id="mJitter">—</span><span class="tile__unit">мс</span></div>
+      <div class="tile"><span class="tile__label">Скачивание</span><span class="tile__value" id="mDown">—</span><span class="tile__unit">Мбит/с</span></div>
+      <div class="tile"><span class="tile__label">Отдача</span><span class="tile__value" id="mUp">—</span><span class="tile__unit">Мбит/с</span></div>
+    </div>
+
+    <p class="edge" id="edge">Узел: Cloudflare</p>
+    <p class="detail" id="detail"></p>
+
+    <div class="notice" id="notice" hidden>
+      <span class="notice__text" id="noticeText"></span>
+      <button class="notice__btn" id="noticeBtn" type="button">Повторить</button>
+    </div>
+  </main>
+</div>
+
+<section class="history" aria-labelledby="historyTitle">
+  <div class="history__head">
+    <h2 class="history__title" id="historyTitle">Последние замеры</h2>
+    <button class="history__clear" id="historyClear" type="button">Очистить</button>
+  </div>
+  <ol class="history__list" id="historyList"></ol>
+  <p class="history__empty" id="historyEmpty">Пока пусто — сделайте первый замер.</p>
+  <p class="history__hint">Данные хранятся только на этом устройстве.</p>
+</section>
+
+<script src="endpoints.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
