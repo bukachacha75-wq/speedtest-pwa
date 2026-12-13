@@ -777,12 +777,13 @@
     fetch('https://speed.cloudflare.com/meta', { cache: 'no-store', credentials: 'omit' })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (info) {
-        if (!info || !info.colo) {
-          el.edge.textContent = 'Узел: Cloudflare';
-          return;
-        }
-        var place = [info.city, info.country].filter(Boolean).join(', ');
-        el.edge.textContent = 'Узел: Cloudflare ' + info.colo + (place ? ' · ' + place : '');
+        if (!info) { el.edge.textContent = 'Узел: Cloudflare'; return; }
+        // Поля могут прийти как строка, а могут и не прийти вовсе.
+        var colo = typeof info.colo === 'string' ? info.colo : '';
+        var city = typeof info.city === 'string' ? info.city : '';
+        var country = typeof info.country === 'string' ? info.country : '';
+        var place = [city, country].filter(Boolean).join(', ');
+        el.edge.textContent = 'Узел: Cloudflare' + (colo ? ' ' + colo : '') + (place ? ' · ' + place : '');
       })
       .catch(function () {
         el.edge.textContent = 'Узел: Cloudflare';
