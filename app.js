@@ -49,7 +49,7 @@
   var DOWN_BUDGET = 350 * 1024 * 1024;
   var UP_BUDGET = 80 * 1024 * 1024;
   var DOWN_BUDGET_MIN = 64 * 1024 * 1024;
-  var UP_BUDGET_MIN = 16 * 1024 * 1024;
+  var UP_BUDGET_MIN = 24 * 1024 * 1024;
   var BUDGET_SECS = 6.5;      // на сколько секунд должно хватить байт
   // Продление окна: канал на LTE разгоняется дольше фиксированного окна.
   var EXTEND_MS = 3000;      // сколько добавить, если скорость ещё растёт
@@ -62,7 +62,7 @@
   // связи стоит мало.
   var DOWN_CHUNK = 8 * 1024 * 1024;
   // Отдача: кусок тела, который отправляем, пока не выйдет время.
-  var UPLOAD_CHUNK = 6 * 1024 * 1024;
+  var UPLOAD_CHUNK = 2 * 1024 * 1024;
   // Разгон соединения не считаем — иначе цифры занижены.
   var WARMUP_MIN_MS = 1000;
   var WARMUP_RTT = 6;       // медленное соединение разгоняется за ~6 RTT
@@ -402,10 +402,15 @@
       stopTicker();
       if (signal.aborted) throw aborted();
       if (!baseAt) { baseAt = warmEnd; baseBytes = 0; }
+      // Если лимит кончился быстрее разгона, считаем весь прогон: на
+      // быстром канале иначе окно пустое и цифра бессмысленна.
+      var shortRun = (now() - baseAt) < 1000;
+      var fromAt = shortRun ? started : baseAt;
+      var fromBytes = shortRun ? 0 : baseBytes;
       // Окно могло кончиться раньше дедлайна — из-за лимита трафика.
       var endAt = Math.min(now(), deadline);
-      var secs = (endAt - baseAt) / 1000;
-      var counted = total - baseBytes;
+      var secs = (endAt - fromAt) / 1000;
+      var counted = total - fromBytes;
       if (counted <= 0) {
         throw new Error(errors.length ? errors[0] : 'не удалось принять данные');
       }
@@ -606,10 +611,15 @@
       stopTicker();
       if (signal.aborted) throw aborted();
       if (!baseAt) { baseAt = warmEnd; baseBytes = 0; }
+      // Если лимит кончился быстрее разгона, считаем весь прогон: на
+      // быстром канале иначе окно пустое и цифра бессмысленна.
+      var shortRun = (now() - baseAt) < 1000;
+      var fromAt = shortRun ? started : baseAt;
+      var fromBytes = shortRun ? 0 : baseBytes;
       // Окно могло кончиться раньше дедлайна — из-за лимита трафика.
       var endAt = Math.min(now(), deadline);
-      var secs = (endAt - baseAt) / 1000;
-      var counted = total - baseBytes;
+      var secs = (endAt - fromAt) / 1000;
+      var counted = total - fromBytes;
       if (counted <= 0) {
         throw new Error(errors.length ? errors[0] : 'сервер не принял данные');
       }
