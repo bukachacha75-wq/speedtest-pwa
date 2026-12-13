@@ -1,0 +1,676 @@
+/* ============================================================
+   Скорость — оформление. Тёмная тема по умолчанию,
+   светлая — если в системе включена светлая схема.
+   ============================================================ */
+
+:root {
+  --bg: #080b10;
+  --bg-glow: #101a2c;
+  --card: rgba(20, 27, 40, 0.86);
+  --card-solid: #131a26;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --text: #eef3ff;
+  --muted: #8e9bb0;
+  --dim: #63708a;
+  --accent: #3ad4ff;
+  --accent-soft: rgba(58, 212, 255, 0.16);
+  --accent-2: #6f8dff;
+  --ok: #3ddc97;
+  --warn: #ffc46b;
+  --err: #ff7b7b;
+  --track: rgba(255, 255, 255, 0.08);
+  --radius-lg: 22px;
+  --radius-md: 16px;
+  --radius-sm: 12px;
+  --tap: 46px;
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+
+  /* Liquid glass */
+  --glass: rgba(255, 255, 255, 0.07);
+  --glass-strong: rgba(255, 255, 255, 0.12);
+  --glass-line: rgba(255, 255, 255, 0.18);
+  --glass-top: rgba(255, 255, 255, 0.38);
+  --glass-bottom: rgba(255, 255, 255, 0.07);
+  --glass-blur: 18px;
+  --glass-shadow: 0 16px 36px rgba(2, 6, 16, 0.46);
+  --glass-inner:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 24px rgba(255, 255, 255, 0.04);
+  --glass-sheen: rgba(255, 255, 255, 0.16);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eef1f6;
+    --bg-glow: #dbe6f7;
+    --card: rgba(255, 255, 255, 0.9);
+    --card-solid: #ffffff;
+    --line: rgba(12, 20, 34, 0.1);
+    --line-strong: rgba(12, 20, 34, 0.2);
+    --text: #0d1522;
+    --muted: #5b6980;
+    --dim: #7d8ba1;
+    --accent: #0b8dc4;
+    --accent-soft: rgba(11, 141, 196, 0.14);
+    --accent-2: #4457c8;
+    --track: rgba(12, 20, 34, 0.09);
+    --shadow: 0 16px 36px rgba(18, 32, 56, 0.16);
+    --bg-glow: #dbe6f7;
+
+    /* Liquid glass */
+    --glass: rgba(255, 255, 255, 0.52);
+    --glass-strong: rgba(255, 255, 255, 0.72);
+    --glass-line: rgba(255, 255, 255, 0.9);
+    --glass-top: rgba(255, 255, 255, 0.95);
+    --glass-bottom: rgba(255, 255, 255, 0.55);
+    --glass-shadow: 0 14px 30px rgba(24, 40, 70, 0.14);
+    --glass-inner:
+      inset 0 1px 0 #ffffff,
+      inset 0 -1px 0 rgba(12, 20, 34, 0.05),
+      inset 0 0 24px rgba(255, 255, 255, 0.35);
+    --glass-sheen: rgba(255, 255, 255, 0.5);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Цветные пятна на фоне: стекло показывает их сквозь себя.
+     Лежат на html, поэтому фон не прокручивается. */
+  background:
+    radial-gradient(40% 26% at 16% 6%, rgba(58, 212, 255, 0.30), transparent 66%),
+    radial-gradient(36% 24% at 88% 18%, rgba(111, 141, 255, 0.26), transparent 68%),
+    radial-gradient(50% 32% at 46% 96%, rgba(150, 120, 255, 0.22), transparent 70%),
+    radial-gradient(120% 60% at 50% -10%, var(--bg-glow) 0%, transparent 62%),
+    var(--bg);
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  background: none;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* ------------------------------------------------------------
+   Верхний блок: один экран по высоте вьюпорта
+   ------------------------------------------------------------ */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  max-height: 100svh;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding:
+    calc(env(safe-area-inset-top) + 6px)
+    16px
+    4px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+  padding-top: 2px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.brand__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+
+.brand__name {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.topbar__status {
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Основная сцена */
+
+.stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-evenly;
+  gap: 8px;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+
+.readout {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.readout__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 7px;
+  line-height: 1;
+}
+
+.readout__value {
+  font-size: clamp(46px, 15.5vw, 66px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 0.95;
+  background: linear-gradient(180deg, var(--text) 20%, var(--accent) 165%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: opacity 0.15s ease;
+}
+
+.readout__value.is-idle {
+  background: none;
+  color: var(--dim);
+  -webkit-text-fill-color: var(--dim);
+}
+
+.readout__unit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.readout__label {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-height: 16px;
+  text-align: center;
+}
+
+/* Круглая кнопка с дугой прогресса */
+
+.dial-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.dial {
+  position: relative;
+  width: min(46vw, 152px);
+  height: min(46vw, 152px);
+  border-radius: 50%;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  background: radial-gradient(120% 120% at 50% 12%, rgba(58, 212, 255, 0.16), transparent 62%), var(--card-solid);
+  box-shadow: var(--shadow), inset 0 0 0 1px var(--line);
+  transition: transform 0.12s ease, box-shadow 0.2s ease;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.dial:active { transform: scale(0.965); }
+
+.dial.is-running {
+  box-shadow: 0 0 0 1px var(--line-strong), 0 0 28px rgba(58, 212, 255, 0.22), var(--shadow);
+}
+
+.dial.is-running::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  opacity: 0;
+  animation: pulse 2s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes pulse {
+  0% { transform: scale(0.96); opacity: 0.5; }
+  70% { transform: scale(1.08); opacity: 0; }
+  100% { opacity: 0; }
+}
+
+.dial__ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.dial__track,
+.dial__progress {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.dial__track { stroke: var(--track); }
+
+.dial__progress {
+  stroke: var(--accent);
+  stroke-dasharray: 333;
+  stroke-dashoffset: 333;
+  transition: stroke-dashoffset 0.25s linear;
+  filter: drop-shadow(0 0 6px rgba(58, 212, 255, 0.45));
+}
+
+.dial__label {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.dial__hint {
+  font-size: 10.5px;
+  color: var(--dim);
+  text-align: center;
+  padding: 0 10px;
+  line-height: 1.2;
+}
+
+/* График */
+
+.chart-wrap {
+  height: 54px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent);
+  border: 1px solid var(--line);
+  padding: 2px 2px 0;
+}
+
+#chart {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Плитки одного направления */
+
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.tiles[hidden] { display: none; }
+
+.tile {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 7px 10px 8px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "label label" "value unit";
+  align-items: baseline;
+  gap: 1px;
+}
+
+.tile__label {
+  grid-area: label;
+  font-size: 10.5px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.tile__value {
+  grid-area: value;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.tile__unit {
+  grid-area: unit;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+/* Строка с узлом замера */
+
+.edge {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--dim);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Сколько данных прошло и за сколько секунд: проверка цифры */
+
+.detail {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--dim);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detail:empty { display: none; }
+
+/* Плашка ошибки */
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 123, 123, 0.12);
+  border: 1px solid rgba(255, 123, 123, 0.32);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  animation: rise 0.22s ease;
+}
+
+.notice[hidden] { display: none; }
+
+.notice__text {
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.notice__btn {
+  min-height: 40px;
+  min-width: 92px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #1a0d0d;
+  background: var(--err);
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ------------------------------------------------------------
+   История (ниже основного блока, страница может прокручиваться)
+   ------------------------------------------------------------ */
+
+.history {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 16px 16px calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.history__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.history__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.history__clear {
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.history__clear[hidden] { display: none; }
+
+.history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history__item {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  gap: 8px;
+  padding: 9px 11px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  animation: rise 0.25s ease;
+}
+
+.history__time {
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.history__data {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.history__line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.history__vals {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history__vals b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.history__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.history__hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+
+.history__empty[hidden] { display: none; }
+
+/* Очень узкие/низкие экраны — лёгкая компрессия */
+
+@media (max-height: 760px) {
+  .readout__value { font-size: clamp(40px, 13vw, 54px); }
+  .dial { width: min(38vw, 128px); height: min(38vw, 128px); }
+  .chart-wrap { height: 44px; }
+  .tile__value { font-size: 19px; }
+  .stage { gap: 7px; }
+}
+
+@media (max-height: 700px) {
+  .chart-wrap { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.001s !important; transition-duration: 0.001s !important; }
+}
+
+/* ============================================================
+   Liquid glass: полупрозрачные слои, размытие фона,
+   светлая кромка сверху и мягкая тень.
+   ============================================================ */
+
+/* Светлая тема: те же пятна, но нежнее. */
+@media (prefers-color-scheme: light) {
+  html {
+    background:
+      radial-gradient(40% 26% at 16% 6%, rgba(58, 170, 255, 0.34), transparent 66%),
+      radial-gradient(36% 24% at 90% 18%, rgba(118, 108, 255, 0.26), transparent 68%),
+      radial-gradient(50% 32% at 40% 100%, rgba(255, 140, 200, 0.22), transparent 70%),
+      radial-gradient(120% 60% at 50% -10%, var(--bg-glow) 0%, transparent 62%),
+      var(--bg);
+  }
+}
+
+/* Стеклянная поверхность: размытие, кромка, блик. */
+.tile,
+.chart-wrap,
+.history__item,
+.notice,
+.dial {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-inner), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+}
+
+/* Блик: свет сверху и лёгкое сияние в верхнем левом углу. */
+.tile::before,
+.chart-wrap::before,
+.history__item::before,
+.notice::before,
+.dial::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--glass-top), transparent 30%),
+    radial-gradient(120% 80% at 10% -20%, var(--glass-sheen), transparent 62%),
+    linear-gradient(0deg, var(--glass-bottom), transparent 24%);
+  opacity: 0.55;
+}
+
+/* Круглая кнопка: стекло с голубым отсветом. */
+.dial {
+  background:
+    radial-gradient(120% 120% at 50% 8%, rgba(58, 212, 255, 0.22), transparent 58%),
+    var(--glass-strong);
+  box-shadow:
+    var(--glass-inner),
+    0 18px 40px rgba(0, 0, 0, 0.42);
+}
+
+.dial.is-running {
+  box-shadow:
+    var(--glass-inner),
+    0 0 0 1px rgba(58, 212, 255, 0.35),
+    0 0 30px rgba(58, 212, 255, 0.28),
+    0 18px 40px rgba(0, 0, 0, 0.42);
+}
+
+/* Плашка ошибки: то же стекло, но с красным оттенком. */
+.notice {
+  background: rgba(255, 123, 123, 0.14);
+  border-color: rgba(255, 123, 123, 0.38);
+}
+
+/* Плитки чуть плотнее остальных, чтобы цифры читались. */
+.tile {
+  background: var(--glass-strong);
+}
+
+/* График: прозрачная подложка, чтобы фон просвечивал. */
+.chart-wrap {
+  background: rgba(255, 255, 255, 0.01);
+  border-color: var(--glass-line);
+}
+
+@media (prefers-color-scheme: light) {
+  .chart-wrap { background: rgba(255, 255, 255, 0.34); }
+}
+
+/* Если размытие фона не поддерживается — плотные панели. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tile,
+  .chart-wrap,
+  .history__item,
+  .notice,
+  .dial {
+    background: var(--card-solid);
+  }
+  .dial {
+    background:
+      radial-gradient(120% 120% at 50% 8%, rgba(58, 212, 255, 0.22), transparent 58%),
+      var(--card-solid);
+  }
+}
