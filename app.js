@@ -228,8 +228,8 @@
   /* --------------------- замер: пинг/джиттер --------------------- */
 
   function measureLatency(cfg, signal) {
-    var urls = cfg.latency.urls;
-    var count = cfg.latency.sampleCount || 6;
+    var urls = cfg.urls;
+    var count = cfg.sampleCount || 6;
     var samples = [];
     var started = now();
 
@@ -996,9 +996,10 @@
         }
         setDetail([faster, 'всего ↓ ' + fmtBytes(totalDown) + ' · ↑ ' + fmtBytes(totalUp)]
           .filter(Boolean).join(' · '));
-        setBig(fmtSpeed(ab.down != null ? ab.down : ru.down), 'Мбит/с', 'Заграница · Скачивание');
         if (ru.down != null && (ab.down == null || ru.down > ab.down)) {
           setBig(fmtSpeed(ru.down), 'Мбит/с', 'Россия · Скачивание');
+        } else if (ab.down != null) {
+          setBig(fmtSpeed(ab.down), 'Мбит/с', 'Заграница · Скачивание');
         }
       } else {
         var last = state.results[sides[0]] || {};
