@@ -10,8 +10,9 @@
      3. отдача        — 6 потоков, каждый отправляет куски тела
                         подряд, пока не выйдет время или лимит.
 
-   Трафик одного прогона ограничен: около 300 МиБ вниз и 80 МиБ вверх.
-   Если канал быстрый, окно кончается раньше по лимиту трафика.
+   Трафик одного прогона ограничен. Байт хватает примерно на 6 секунд,
+   но не больше 350 МиБ вниз и 80 МиБ вверх. На очень быстром канале
+   окно кончается раньше — по лимиту трафика.
 
    Потоки разложены по четырём хостам Cloudflare (t0…t3): у каждого
    своё соединение, иначе всё идёт по одному HTTP/2-соединению.
@@ -43,8 +44,13 @@
   };
   // Лимит трафика на один прогон: скачивание и отдача останавливаются,
   // когда байты кончились, даже если время окна ещё не вышло.
-  var DOWN_BUDGET = 300 * 1024 * 1024;
+  // Предел подстраивается под скорость: байт хватает на ~6 секунд,
+  // но не больше потолка.
+  var DOWN_BUDGET = 350 * 1024 * 1024;
   var UP_BUDGET = 80 * 1024 * 1024;
+  var DOWN_BUDGET_MIN = 64 * 1024 * 1024;
+  var UP_BUDGET_MIN = 16 * 1024 * 1024;
+  var BUDGET_SECS = 6.5;      // на сколько секунд должно хватить байт
   // Продление окна: канал на LTE разгоняется дольше фиксированного окна.
   var EXTEND_MS = 3000;      // сколько добавить, если скорость ещё растёт
   var EXTEND_AT = 0.7;       // проверка в этой доле окна после разгона
@@ -307,6 +313,9 @@
       if (!baseAt && now() >= warmEnd) {
         baseAt = now();
         baseBytes = total;
+        // Сколько байт хватит на окно: от скорости на разгоне.
+        var warmSecs = Math.max((baseAt - started) / 1000, 0.3);
+        budget = Math.min(budget, Math.max(DOWN_BUDGET_MIN, (total / warmSecs) * BUDGET_SECS));
       }
       if (baseAt) {
         samples.push({ t: now(), b: total });
@@ -315,6 +324,7 @@
           var recent = recentRate(samples, RISE_WINDOW_MS);
           if (recent > 0 && rate() > 0 && recent > rate() * RISE_LIMIT) {
             deadline += EXTEND_MS;
+            budget += DOWN_BUDGET_MIN; // окно длиннее — и байт больше
             opts.onExtend && opts.onExtend();
           }
           extended = true; // продлеваем не больше одного раза
@@ -537,6 +547,9 @@
       if (!baseAt && now() >= warmEnd) {
         baseAt = now();
         baseBytes = total;
+        // Сколько байт хватит на окно: от скорости на разгоне.
+        var warmSecs = Math.max((baseAt - started) / 1000, 0.3);
+        budget = Math.min(budget, Math.max(UP_BUDGET_MIN, (total / warmSecs) * BUDGET_SECS));
       }
       if (baseAt) {
         samples.push({ t: now(), b: total });
@@ -545,6 +558,7 @@
           var recent = recentRate(samples, RISE_WINDOW_MS);
           if (recent > 0 && rate() > 0 && recent > rate() * RISE_LIMIT) {
             deadline += EXTEND_MS;
+            budget += UP_BUDGET_MIN; // окно длиннее — и байт больше
             opts.onExtend && opts.onExtend();
           }
           extended = true; // продлеваем не больше одного раза
